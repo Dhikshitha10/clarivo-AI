@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #08060D;
+    color: #F5F1FA;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    background-color: #08060D;
+    color: #F5F1FA;
+    overflow-x: hidden;
+  }
+
+  /* Custom subtle scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #08060D;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #30243D;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #7024C9;
+  }
+}
+
+@layer components {
+  .glass-card {
+    @apply bg-clarivo-surface/75 backdrop-blur-md border border-clarivo-border rounded-2xl shadow-card-subtle;
+  }
+
+  .neon-border-hover {
+    @apply transition-all duration-300 hover:border-clarivo-violet/60 hover:shadow-neon-purple;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-clarivo-royal px-5 py-2.5 text-sm font-semibold text-clarivo-text border border-clarivo-violet/50 shadow-neon-purple transition-all duration-200 hover:bg-clarivo-violet/90 hover:border-clarivo-cyan/50 focus:outline-none focus:ring-2 focus:ring-clarivo-cyan/50 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-clarivo-surface/90 px-5 py-2.5 text-sm font-semibold text-clarivo-text border border-clarivo-border transition-all duration-200 hover:border-clarivo-cyan/60 hover:text-clarivo-cyan focus:outline-none focus:ring-2 focus:ring-clarivo-violet/50;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl bg-clarivo-bg/90 border border-clarivo-border px-4 py-3 text-sm text-clarivo-text placeholder:text-clarivo-muted/70 transition-colors duration-200 focus:outline-none focus:border-clarivo-cyan/70 focus:ring-1 focus:ring-clarivo-cyan/40;
+  }
+}
