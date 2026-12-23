@@ -8,6 +8,11 @@ const __dirname = path.dirname(__filename);
 // Always load backend/.env regardless of process.cwd()
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
+const cleanEnvValue = (val, fallback = '') => {
+  const raw = (val || fallback).trim();
+  return raw.replace(/^["']|["']$/g, '').trim();
+};
+
 const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT) || 8080,
@@ -25,9 +30,9 @@ const env = {
     from: process.env.EMAIL_FROM || 'CLARIVO <noreply@clarivo.ai>',
   },
   ai: {
-    geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-    geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
-    geminiFallbackModel: (process.env.GEMINI_FALLBACK_MODEL || '').trim(),
+    geminiApiKey: cleanEnvValue(process.env.GEMINI_API_KEY),
+    geminiModel: cleanEnvValue(process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite'),
+    geminiFallbackModel: cleanEnvValue(process.env.GEMINI_FALLBACK_MODEL),
     provider: process.env.AI_PROVIDER || '',
     apiKey: process.env.AI_API_KEY || '',
     model: process.env.AI_MODEL || '',

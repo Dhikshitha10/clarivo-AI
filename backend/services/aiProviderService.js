@@ -274,19 +274,21 @@ export const runAiEvidenceAnalysis = async ({
     extractedText: (extractedText || '').slice(0, 12000),
   });
 
-  const parts = [
-    {
-      text: `Analyze the following untrusted evidence submission and return strict JSON:\n\n${untrustedPayload}`,
-    },
-    ...visualAttachments.map((att) => ({
-      inline_data: {
-        mime_type: att.mimeType,
+  const textPart = {
+    text: `Analyze the following untrusted evidence submission and return strict JSON:\n\n${untrustedPayload}`,
+  };
+
+  const normalizedAttachments = visualAttachments
+    .filter((att) => att?.mimeType && att?.base64Data)
+    .map((att) => ({
+      inlineData: {
+        mimeType:
+          att.mimeType === 'image/jpg' ? 'image/jpeg' : att.mimeType,
         data: att.base64Data,
       },
-    })),
-  ];
+    }));
 
-  const makeRequest = async (targetModel) => {
+  const makeRequest = async (targetModel, requestParts) => {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       targetModel
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -297,10 +299,10 @@ export const runAiEvidenceAnalysis = async ({
       },
       signal: controller.signal,
       body: JSON.stringify({
-        system_instruction: {
+        systemInstruction: {
           parts: [{ text: systemInstruction }],
         },
-        contents: [{ role: 'user', parts }],
+        contents: [{ role: 'user', parts: requestParts }],
         generationConfig: {
           temperature: 0.1,
           responseMimeType: 'application/json',
@@ -309,30 +311,63 @@ export const runAiEvidenceAnalysis = async ({
     });
   };
 
+  const parseSafeError = async (res) => {
+    try {
+      const errBody = await res.json();
+      const apiStatus = errBody?.error?.status || '';
+      const apiMessage = String(errBody?.error?.message || '')
+        .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
+        .slice(0, 240);
+      return { apiStatus, apiMessage };
+    } catch {
+      return { apiStatus: '', apiMessage: '' };
+    }
+  };
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
 
-  const callWithRetries = async (targetModel) => {
-    let lastResponse = null;
-    for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
-      lastResponse = await makeRequest(targetModel);
-      if (lastResponse.ok) {
-        return lastResponse;
-      }
-      // Never retry auth failures, invalid keys, bad requests, or missing models
-      if (!TRANSIENT_HTTP_STATUSES.has(lastResponse.status)) {
-        return lastResponse;
-      }
-      if (attempt < MAX_TRANSIENT_RETRIES && retryBaseDelayMs > 0) {
-        const delayMs = retryBaseDelayMs * 2 ** attempt;
-        await sleep(delayMs);
-      }
-    }
-    return lastResponse;
-  };
-
   try {
-    let response = await callWithRetries(model);
+    let activeParts = [textPart, ...normalizedAttachments];
+
+    const callWithRetries = async (targetModel, requestParts) => {
+      let lastResponse = null;
+      for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
+        lastResponse = await makeRequest(targetModel, requestParts);
+        if (lastResponse.ok) {
+          return lastResponse;
+        }
+        // Never retry auth failures, invalid keys, bad requests, or missing models
+        if (!TRANSIENT_HTTP_STATUSES.has(lastResponse.status)) {
+          return lastResponse;
+        }
+        if (attempt < MAX_TRANSIENT_RETRIES && retryBaseDelayMs > 0) {
+          const delayMs = retryBaseDelayMs * 2 ** attempt;
+          await sleep(delayMs);
+        }
+      }
+      return lastResponse;
+    };
+
+    let response = await callWithRetries(model, activeParts);
+    let errInfo = response.ok ? null : await parseSafeError(response);
+
+    // If inline media caused a 400 (e.g. malformed/unsupported PDF stream) and we have extracted text,
+    // retry once with extracted text only (never retry if API key is invalid).
+    if (
+      !response.ok &&
+      response.status === 400 &&
+      normalizedAttachments.length > 0 &&
+      String(extractedText || '').trim().length >= 20 &&
+      !/api key not valid/i.test(errInfo?.apiMessage || '')
+    ) {
+      console.warn(
+        `[Gemini] HTTP 400 with inline attachment (${errInfo?.apiStatus || 'INVALID_ARGUMENT'}: ${errInfo?.apiMessage || 'media rejected'}). Retrying with extracted text only.`
+      );
+      activeParts = [textPart];
+      response = await callWithRetries(model, activeParts);
+      errInfo = response.ok ? null : await parseSafeError(response);
+    }
 
     // Only try a verified fallback model if explicitly configured in environment
     if (
@@ -342,15 +377,25 @@ export const runAiEvidenceAnalysis = async ({
       (TRANSIENT_HTTP_STATUSES.has(response.status) || response.status === 404)
     ) {
       model = fallbackModel;
-      response = await callWithRetries(model);
+      response = await callWithRetries(model, activeParts);
+      errInfo = response.ok ? null : await parseSafeError(response);
     }
 
     if (!response.ok) {
+      console.error(
+        `[Gemini] Request failed: HTTP ${response.status} | model=${model} | status=${errInfo?.apiStatus || 'UNKNOWN'} | detail=${errInfo?.apiMessage || 'none'}`
+      );
       let detail = `AI analysis could not be completed because the AI provider returned an error (HTTP ${response.status}).`;
-      if (response.status === 401 || response.status === 403) {
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        /api key not valid/i.test(errInfo?.apiMessage || '')
+      ) {
         detail = `AI provider authentication failed (HTTP ${response.status}). Check server API key configuration.`;
       } else if (response.status === 400) {
-        detail = 'AI provider rejected the request format (HTTP 400).';
+        detail = errInfo?.apiMessage
+          ? `AI provider rejected the request (HTTP 400): ${errInfo.apiMessage}`
+          : 'AI provider rejected the request format (HTTP 400).';
       } else if (response.status === 404) {
         detail = `Configured Gemini model "${model}" was not found or is unsupported (HTTP 404).`;
       }

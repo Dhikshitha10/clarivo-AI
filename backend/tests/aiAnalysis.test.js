@@ -383,4 +383,93 @@ describe('CLARIVO AI Evidence Analysis (Gemini Integration)', () => {
     assert.ok(res.body.data.result.aiAnalysis.confidenceScore <= 55);
     assert.notEqual(res.body.data.evidence.status, 'Suspicious');
   });
+
+  it('9. Reports HTTP 400 API_KEY_INVALID as authentication failure without retrying', async () => {
+    env.ai.geminiApiKey = 'bad-key';
+    let callCount = 0;
+    global.fetch = async () => {
+      callCount += 1;
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({
+          error: {
+            status: 'INVALID_ARGUMENT',
+            message: 'API key not valid. Please pass a valid API key.',
+          },
+        }),
+      };
+    };
+
+    const h = await getCsrfHeaders(agent);
+    const res = await agent.post(`/api/evidence/${evidenceId}/verify`).set(h);
+
+    assert.equal(res.status, 200);
+    assert.equal(callCount, 1);
+    assert.equal(res.body.data.result.aiAnalysis.status, 'failed');
+    assert.match(res.body.data.result.confidenceNote, /authentication failed/i);
+  });
+
+  it('10. Falls back to text-only when inline media causes HTTP 400 and extracted text exists', async () => {
+    env.ai.geminiApiKey = 'valid-key';
+    let callCount = 0;
+    global.fetch = async (_url, init) => {
+      callCount += 1;
+      const body = JSON.parse(init.body);
+      const parts = body.contents[0].parts;
+      if (parts.length > 1) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            error: {
+              status: 'INVALID_ARGUMENT',
+              message: 'Unable to process input: the file or media data is empty, corrupted, or malformed.',
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      riskClassification: 'NEEDS REVIEW',
+                      confidenceScore: 76,
+                      documentType: 'Internship Certificate',
+                      organization: 'Acme Tech Labs',
+                      holderName: 'Priya Sharma',
+                      issueDate: null,
+                      authenticityIndicators: ['Extracted text analyzed.'],
+                      missingInformation: ['Issue date missing'],
+                      inconsistencies: [],
+                      suspiciousIndicators: [],
+                      explanation: 'Analyzed using extracted text fallback.',
+                      recommendations: ['Confirm issue date.'],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const h = await getCsrfHeaders(agent);
+    const res = await agent.post(`/api/evidence/${evidenceId}/verify`).set(h);
+
+    assert.equal(res.status, 200);
+    assert.equal(callCount, 2);
+    assert.equal(res.body.data.result.aiAnalysis.status, 'completed');
+    assert.equal(
+      res.body.data.result.aiAnalysis.extractedInfo.organizationName,
+      'Acme Tech Labs'
+    );
+  });
 });
