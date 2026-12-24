@@ -253,4 +253,24 @@ describe('CLARIVO 2.0 Trust Score, PDF Reports, QR & Admin Panel', () => {
     assert.ok(actions.includes('REPORT_REVOKED'));
     assert.ok(actions.includes('USER_SUSPENDED'));
   });
+
+  it('6. Serves /robots.txt and /sitemap.xml with proper Content-Type (not SPA HTML)', async () => {
+    const robotsRes = await request(app).get('/robots.txt');
+    assert.equal(robotsRes.status, 200);
+    assert.match(robotsRes.headers['content-type'], /text\/plain/);
+    assert.match(robotsRes.text, /User-agent: \*/);
+    assert.match(robotsRes.text, /Allow: \//);
+    assert.match(
+      robotsRes.text,
+      /Sitemap: https:\/\/clarivo-ai\.onrender\.com\/sitemap\.xml/
+    );
+
+    const sitemapRes = await request(app).get('/sitemap.xml');
+    assert.equal(sitemapRes.status, 200);
+    assert.match(sitemapRes.headers['content-type'], /application\/xml/);
+    assert.match(
+      sitemapRes.text,
+      /<loc>https:\/\/clarivo-ai\.onrender\.com\/<\/loc>/
+    );
+  });
 });

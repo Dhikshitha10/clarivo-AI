@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://clarivo-ai.onrender.com/sitemap.xml

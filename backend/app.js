@@ -13,6 +13,7 @@ import { notFound, errorHandler } from './middleware/errorMiddleware.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendDistPath = path.resolve(__dirname, '../frontend/dist');
+const frontendPublicPath = path.resolve(__dirname, '../frontend/public');
 const frontendIndexPath = path.join(frontendDistPath, 'index.html');
 
 const app = express();
@@ -53,13 +54,38 @@ app.use('/uploads/profiles', express.static(path.resolve('uploads/profiles')));
 // CSRF protection for state-changing API routes
 app.use('/api', verifyCsrf, apiRoutes);
 
+// Explicit crawler routes (must never fall back to React index.html)
+const sendStaticSeoFile = (filename, contentType) => (_req, res, next) => {
+  const distFile = path.join(frontendDistPath, filename);
+  const publicFile = path.join(frontendPublicPath, filename);
+  const target = fs.existsSync(distFile)
+    ? distFile
+    : fs.existsSync(publicFile)
+      ? publicFile
+      : null;
+
+  if (!target) {
+    return next();
+  }
+  res.setHeader('Content-Type', contentType);
+  return res.sendFile(target);
+};
+
+app.get('/robots.txt', sendStaticSeoFile('robots.txt', 'text/plain; charset=utf-8'));
+app.get('/sitemap.xml', sendStaticSeoFile('sitemap.xml', 'application/xml; charset=utf-8'));
+
 // Serve built React frontend from frontend/dist
 if (fs.existsSync(frontendDistPath)) {
   app.use(express.static(frontendDistPath));
 
-  // SPA fallback for React Router routes (excluding /api and /uploads)
+  // SPA fallback for React Router routes (excluding /api, /uploads, /robots.txt, /sitemap.xml)
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path === '/robots.txt' ||
+      req.path === '/sitemap.xml'
+    ) {
       return next();
     }
     if (fs.existsSync(frontendIndexPath)) {
